@@ -11,10 +11,10 @@
 
 本文所有内容点都带**可点击链接**，直接跳到本地仓库源码/文档：
 
-- **单行**：`[pp_structurev3.py:31](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L31)` → 打开文件并定位到第 31 行。
-- **区间**：`[pp_structurev3.py:307-528](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L307-L528)` → 定位到 307–528 行。
-- **文件/目录**：`[paddleocr/_pipelines/](PaddleOCR/paddleocr/_pipelines/)` → 打开文件或目录。
-- **用法文档（demo）**：`[PP-StructureV3 用法](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md)` → 打开官方使用教程（含 Python/CLI 示例）。
+- **单行**：[`pp_structurev3.py:31`](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L31) → 打开文件并定位到第 31 行。
+- **区间**：[`pp_structurev3.py:307-528`](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L307-L528) → 定位到 307–528 行。
+- **文件/目录**：[`paddleocr/_pipelines/`](PaddleOCR/paddleocr/_pipelines/) → 打开文件或目录。
+- **用法文档（demo）**：[PP-StructureV3 用法](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md) → 打开官方使用教程（含 Python/CLI 示例）。
 
 > 链接路径基准：本文档位于仓库**父目录**，故所有路径以 `PaddleOCR/` 开头。在 VSCode 中按 `Ctrl+Shift+V` 打开 Markdown 预览后 **Ctrl+点击** 即可跳转；`#L` 锚点在 VSCode 与 GitHub/GitLab 均生效（个别 VSCode 版本若未滚动到行，仍会打开文件）。
 
