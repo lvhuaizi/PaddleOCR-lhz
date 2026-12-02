@@ -22,7 +22,7 @@
 
 - 只想知道「我该用哪个、怎么跑」→ 直接读 **第二章（选型地图）+ 第四章 4.0（时间线与评估口径）+ 第四章（场景配置）**；
 - 想搞懂「为什么这么设计、怎么改」→ 读 **第三章（核心原理）**；
-- 想「按场景查实现细节与源码调用链」→ 读 **第五章（场景实现细节 ↔ 源码调用链）**；
+- 想「按场景抄 demo、读文档、改源码做二次开发」→ 读 **第五章（开发地图）**；
 - 关心「效果怎么量化、数据怎么造、代码怎么写」→ 读 **第六章 6.3–6.8（数据来源与评测 demo）+ 第七章（提升路径）**；
 - 关心「怎么上线、怎么扛并发」→ 读 **第八章（企业级部署）**。
 
@@ -39,7 +39,7 @@ PaddleOCR 已从「OCR 工具」演进为「**文档 AI 引擎（Document AI Eng
 | **PP-StructureV3**（流水线） | 版面→OCR→表格→公式→印章→图表，各用专用小模型拼装 | 带**细粒度坐标**的 Markdown/JSON | 要坐标/表格单元格结构/模块可替换 |
 | **PaddleOCR-VL**（端到端 VLM） | 单个 0.9B 视觉语言模型整页读取 | 纯 Markdown/JSON | 要端到端精度、直接入 RAG |
 
-详见 [第三章核心原理](#三核心原理) 与 [两条路线源码](#35-两条解析路线的原理)；两条路线的实现细节与源码调用链见 **第五章**。
+详见 [第三章核心原理](#三核心原理) 与 [两条路线源码](#35-两条解析路线的原理)；两条路线的开发地图（demo/文档/二次开发）见 **第五章**。
 
 ### 2.2 产品选型速查表
 
@@ -151,7 +151,7 @@ PP-StructureV3
 
 ## 四、场景配置
 
-> 每个场景给：**推荐方案 → 命令 → 关键配置项 → 源码 → demo/用法 → 可用时间点 → 选型原因 → 验收口径**；可执行评测 demo 统一放在第六章。先看 4.0 横向对比表，再按场景查细节。命令中的参数覆盖机制见 [create_config_from_structure](PaddleOCR/paddleocr/_pipelines/utils.py#L16-L30)；每个场景的实现细节与源码调用链见 **第五章**。
+> 每个场景给：**推荐方案 → 命令 → 关键配置项 → 源码 → demo/用法 → 可用时间点 → 选型原因 → 验收口径**；可执行评测 demo 统一放在第六章。先看 4.0 横向对比表，再按场景查细节。命令中的参数覆盖机制见 [create_config_from_structure](PaddleOCR/paddleocr/_pipelines/utils.py#L16-L30)；每个场景的开发地图（demo/文档/二次开发）见 **第五章**。
 
 ### 4.0 选型时间线与评估口径（先看这张表）
 
@@ -244,126 +244,296 @@ PP-StructureV3
 
 ---
 
-## 五、场景实现细节 ↔ 源码调用链
+## 五、开发地图：跑起来 · 读文档 · 抄源码 · 做定制
 
-> 本章把第四章 7 个场景、第三章两条路线落到**调用链级源码**：每个场景给「入口 → 预测链路 → 关键子模块/配置 → 结果对象」的 file:line 对应，Ctrl+点击即可跳转。先读 5.0 通用机制（所有场景共用），再按场景查 5.3–5.9；5.1/5.2 是两条底层路线。
+> 这一章面向**要写代码的人**：每个产线给「可跑 demo → 官方文档 → 结果字段 → 二次开发入口」，并告诉你**该读哪一层源码、能从中学到什么**。先读 5.0 的三层源码地图（所有产线共用），再按产线查 5.1–5.10。
 
-### 5.0 先读：通用调用链与「薄封装」边界
+**场景 → 本节速查**（从第四章来直接定位）：
 
-> ⚠️ **最重要的边界事实**：本仓库 `paddleocr/` 是**薄封装**——`predict()` 不实现算法，只把配置/参数透传给外部依赖 **PaddleX**；**结果对象、阅读顺序恢复、Markdown 还原都定义在外部 `paddlex` 包内，仓库无实现**。所以「实现细节 ↔ 源码」能指到的是**产线拼装、参数覆盖、版本路由、CLI 注册**这一层；小模型前向在 PaddleX。仓库对 PaddleX 后处理唯一的侵入是 bug-fix monkey-patch：[`_patch_layout_parsing.py:101`](PaddleOCR/paddleocr/_pipelines/_patch_layout_parsing.py#L101)。
-
-**统一调用链（所有产线类通用）**：
-
-- `XxxClass.predict(input)` —— 各产线子类自己定义，是 `list(predict_iter(...))` 的薄包装（如 [pp_structurev3.py:223-298](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L223-L298)、[paddleocr_vl.py:157-214](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L157-L214)）。
-- `XxxClass.predict_iter(input)` —— 迭代式预测，逐页 yield，内部调 `self.paddlex_pipeline.predict(...)`。
-- `self.paddlex_pipeline` —— 真正的 PaddleX 产线对象，构造于 [base.py:66-67](PaddleOCR/paddleocr/_pipelines/base.py#L66-L67)，`create_pipeline(...)` 在 [base.py:105](PaddleOCR/paddleocr/_pipelines/base.py#L105)。
-- 返回 PaddleX 结果对象（字段见各场景）。
-
-**配置覆盖链（改模型 = 改配置）**：用户点号路径参数 → [create_config_from_structure](PaddleOCR/paddleocr/_pipelines/utils.py#L16-L30) → 各产线 `_get_paddlex_config_overrides()` 返回的 STRUCTURE → [_merge_dicts](PaddleOCR/paddleocr/_pipelines/base.py#L33-L40) → [_get_merged_paddlex_config](PaddleOCR/paddleocr/_pipelines/base.py#L90-L100) → [create_pipeline](PaddleOCR/paddleocr/_pipelines/base.py#L105)。
-
-**单模型类（非产线，如表格/印章/公式/方向/矫正）通用链**：基类 [models/base.py:30-46](PaddleOCR/paddleocr/_models/base.py#L30-L46)，`predict()` [models/base.py:53-58](PaddleOCR/paddleocr/_models/base.py#L53-L58)，真正调 `create_predictor(...)` 在 [models/base.py:76](PaddleOCR/paddleocr/_models/base.py#L76)。
-
-**通用机制速查表**：
-
-| 机制 | 源码 | 说明 |
+| 第四章场景 | 用到的产线/模块 | 本节 |
 |---|---|---|
-| 产线基类 `PaddleXPipelineWrapper` | [base.py:54](PaddleOCR/paddleocr/_pipelines/base.py#L54) | 所有产线父类 |
-| 配置深合并 `_merge_dicts` | [base.py:33-40](PaddleOCR/paddleocr/_pipelines/base.py#L33-L40) | 嵌套 dict 合并 |
-| 点分路径→嵌套 dict | [utils.py:16-30](PaddleOCR/paddleocr/_pipelines/utils.py#L16-L30) | 参数覆盖协议 |
-| 导出合并后 YAML | [base.py:74-77](PaddleOCR/paddleocr/_pipelines/base.py#L74-L77) | `export_paddlex_config_to_yaml` |
-| 单模型基类 | [models/base.py:30-46](PaddleOCR/paddleocr/_models/base.py#L30-L46) | `create_predictor` |
-| 公共参数解析 | [_common_args.py:38-74](PaddleOCR/paddleocr/_common_args.py#L38-L74) | device/engine/trt/precision |
-| CLI 集中注册 | [_cli.py:57-93](PaddleOCR/paddleocr/_cli.py#L57-L93) | `_register_pipelines`/`_register_models` |
-| 统一导出 `__all__` | [__init__.py:84-131](PaddleOCR/paddleocr/__init__.py#L84-L131) | 全部类出口 |
+| 4.1 通用 PDF→Markdown | PaddleOCR-VL | 5.3 |
+| 4.2 坐标/表格/版面还原 | PP-StructureV3 | 5.2 |
+| 4.3 证件/票据/表单 KIE | PP-ChatOCRv4-doc | 5.4 |
+| 4.4 表格密集 | TableRecognitionPipelineV2 | 5.5 |
+| 4.5 古籍/生僻字/印章/手写 | PaddleOCR-VL + SealRecognition | 5.3 / 5.6 |
+| 4.6 扫描件/拍照歪斜 | DocPreprocessor | 5.8 |
+| 4.7 多语言/文档翻译 | PaddleOCR + PPDocTranslation | 5.1 / 5.9 |
 
-### 5.1 路线一：PP-StructureV3 流水线（对应 3.5）
+### 5.0 先读：三层源码地图 + 通用开发工作流
 
-入口类 [PPStructureV3](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L31)，CLI 子命令 `pp_structurev3`（[pp_structurev3.py:696](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L696)）。
+> ⚠️ **先搞清楚「源码在哪一层」**：PaddleOCR 代码分三层，想做的事不同，该读的目录完全不同。之前直接把场景指向 `paddleocr/` 的 file:line，那是**最薄的一层胶水代码**，看懂它学不到东西。
 
-**调用链**：
+**三层源码地图**：
 
-- `PPStructureV3.predict()` [pp_structurev3.py:223-298](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L223-L298) → `predict_iter()` [pp_structurev3.py:148-221](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L148-L221) → `self.paddlex_pipeline.predict(...)`（产线名 `"PP-StructureV3"` 见 [pp_structurev3.py:144-146](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L144-L146)）。
-- PaddleX 产线内部（外部依赖）串起：DocPreprocessor → LayoutDetection → RegionDetection → ChartRecognition → GeneralOCR → TableRecognition → SealRecognition → FormulaRecognition → 阅读顺序恢复 + Markdown 还原（在 `paddlex.layout_parsing`）。
-
-**拼装字典 STRUCTURE**（[pp_structurev3.py:307-528](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L307-L528)，PP-StructureV3 最核心源码区——所有子模块注册与 `model_name` 都在这里）：
-
-| 子产线/子模块 | 注册行 | 对应 Python 类 | 默认 model_name |
+| 层 | 目录 | 装的是什么 | 什么时候读 / 能学到什么 |
 |---|---|---|---|
-| 顶层开关（use_doc_preprocessor 等） | [pp_structurev3.py:309-326](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L309-L326) | — | — |
-| LayoutDetection | [pp_structurev3.py:327-340](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L327-L340) | [LayoutDetection](PaddleOCR/paddleocr/_models/layout_detection.py#L21) | PP-DocLayout_plus-L |
-| ChartRecognition | [pp_structurev3.py:341-349](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L341-L349) | [ChartParsing](PaddleOCR/paddleocr/_models/chart_parsing.py#L22) | PP-Chart2Table |
-| RegionDetection | [pp_structurev3.py:350-355](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L350-L355) | 无独立类（仅 YAML 注册） | PP-DocBlockLayout |
-| DocPreprocessor | [pp_structurev3.py:356-367](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L356-L367) | [DocPreprocessor](PaddleOCR/paddleocr/_pipelines/doc_preprocessor.py#L25) | 方向/矫正 |
-| GeneralOCR.TextDetection | [pp_structurev3.py:368-388](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L368-L388) | [PaddleOCR](PaddleOCR/paddleocr/_pipelines/ocr.py#L66) | PP-OCRv5_server_det |
-| GeneralOCR.TextRecognition | [pp_structurev3.py:398-409](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L398-L409) | [PaddleOCR](PaddleOCR/paddleocr/_pipelines/ocr.py#L66) | PP-OCRv5_server_rec |
-| TableRecognition | [pp_structurev3.py:410-487](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L410-L487) | [TableRecognitionPipelineV2](PaddleOCR/paddleocr/_pipelines/table_recognition_v2.py#L25) | 有线/无线结构+单元格 |
-| SealRecognition | [pp_structurev3.py:488-517](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L488-L517) | [SealRecognition](PaddleOCR/paddleocr/_pipelines/seal_recognition.py#L25) | seal det/rec |
-| FormulaRecognition | [pp_structurev3.py:518-526](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L518-L526) | [FormulaRecognitionPipeline](PaddleOCR/paddleocr/_pipelines/formula_recognition.py#L25) | PP-FormulaNet_plus |
+| **产线层**（组装） | [paddleocr/_pipelines/](PaddleOCR/paddleocr/_pipelines/)、[paddleocr/_models/](PaddleOCR/paddleocr/_models/) | 把各模块拼成产线、参数覆盖、CLI 入口 | 只想「换模型 / 加开关 / 改默认参数」时读；`*_model_name`/`*_model_dir` 都在这层 |
+| **训练层**（算法） | [ppocr/](PaddleOCR/ppocr/)、[configs/](PaddleOCR/configs/)、[tools/](PaddleOCR/tools/) | 模型/损失/指标/数据/训练脚本 | 想「理解算法、训练微调、改网络结构」时读；**这才是可借鉴的核心源码** |
+| **部署层**（上线） | [deploy/](PaddleOCR/deploy/)（cpp_infer / slim / lite / paddleocr_vl_docker / paddle2onnx / android_demo / ios_demo） | C++/ONNX/Lite/移动端/Docker | 想「上线、加速、压缩、跨平台」时读 |
 
-> ⚠️ **OCR 版本陷阱（源码事实）**：PP-StructureV3 的 OCR 子模块**只支持 v3/v4/v5**（[pp_structurev3.py:28](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L28) 无 v6），版本路由 `_get_ocr_model_names` 在 [pp_structurev3.py:530-691](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L530-L691)（中文默认 v5）。**v6 只在独立 OCR 产线 `ocr.py`**（见 5.9）。对比精度前先对齐 `ocr_version`。
+**通用开发四步**（每个产线都适用）：
 
-### 5.2 路线二：PaddleOCR-VL 端到端（对应 3.5）
+1. **跑**：复制官方教程里的 demo（`docs/version3.x/pipeline_usage/*.md`）跑通。
+2. **读**：按「结果字段」解析 `res`（字段逐产线列在 5.1–5.10）。
+3. **改配置**：换 `*_model_name`、调开关/阈值；想看全量生效配置用 `export_paddlex_config_to_yaml()`（[base.py:74-77](PaddleOCR/paddleocr/_pipelines/base.py#L74-L77)）导出 YAML。
+4. **定制**：训练 → 导出 → `*_model_dir` 回挂；或进 `ppocr/` 改算法。
 
-入口类 [PaddleOCRVL](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L37)，CLI 子命令 `doc_parser`（[paddleocr_vl.py:303](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L303)）。
+**两条关键通道（最容易搞混，务必分清）**：
 
-**调用链**：
-
-- `PaddleOCRVL.predict()` [paddleocr_vl.py:157-214](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L157-L214) → `predict_iter()` [paddleocr_vl.py:100-155](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L100-L155)（生成参数 temperature/top_p/min_pixels/max_pixels/max_new_tokens 见 [paddleocr_vl.py:119-123](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L119-L123)）→ `self.paddlex_pipeline.predict(...)`（产线名按版本映射 `PaddleOCR-VL(-1.5/-1.6)`，[paddleocr_vl.py:90-98](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L90-L98)）。
-- 推理后端六选一：native / vllm / sglang / fastdeploy / mlx / llama-cpp（[paddleocr_vl.py:27-34](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L27-L34)）。
-- 后处理：`concatenate_markdown_pages()` 多页拼接 [paddleocr_vl.py:216-217](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L216-L217)；`restructure_pages()` 跨页表格合并 + 标题重排 [paddleocr_vl.py:219-229](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L219-L229)。
-- VL 模型类：[DocVLM](PaddleOCR/paddleocr/_models/doc_vlm.py#L22)（默认 PP-DocBee2-3B），基类 [BaseDocVLM](PaddleOCR/paddleocr/_models/_doc_vlm.py#L25)。输出纯 Markdown/JSON，**无细粒度 bbox**。
-
-### 5.3 场景 4.1 通用 PDF → Markdown
-
-- **入口**：`PaddleOCRVL()` / `paddleocr doc_parser -i sample.pdf`（[paddleocr_vl.py:303](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L303)）。
-- **实现细节**：完全复用 5.2 调用链；调优点只有生成参数（[paddleocr_vl.py:119-123](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L119-L123)）与多页后处理（[paddleocr_vl.py:216-229](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L216-L229)）。
-- **结果对象**：`res` 含 `markdown`/`json`，用法见 [PaddleOCR-VL 教程](PaddleOCR/docs/version3.x/pipeline_usage/PaddleOCR-VL.md)。
-
-### 5.4 场景 4.2 坐标 / 表格单元格 / 版面还原
-
-- **入口**：`PPStructureV3()` / `paddleocr pp_structurev3 -i sample.pdf`（[pp_structurev3.py:696](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L696)）。
-- **实现细节**：完全复用 5.1 调用链与拼装字典（[pp_structurev3.py:307-528](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L307-L528)）。
-- **结果对象字段**（来自外部 PaddleX，仓库以文档佐证）：`res.parsing_res_list[].block_order`（阅读顺序号）、`res.table_res_list[].pred_html`（表格 HTML）、`.markdown`（含 `markdown_texts`/`markdown_images`/`page_continuation_flags`）；字段说明见 [PP-StructureV3 教程](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md)。
-
-### 5.5 场景 4.3 证件 / 票据 / 表单 KIE
-
-- **入口**：`PPChatOCRv4Doc()` / `paddleocr pp_chatocrv4_doc -i cert.png -k 字段 --qianfan_api_key <key>`（类 [pp_chatocrv4_doc.py:23](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L23)，CLI [pp_chatocrv4_doc.py:427](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L427)）。
-- **调用链**（四段式，均在 `pp_chatocrv4_doc.py`）：
-  - `visual_predict()` [pp_chatocrv4_doc.py:157](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L157) —— 版面 + OCR + 印章 + 表格 → `visual_info`；
-  - `build_vector()` [pp_chatocrv4_doc.py:212-227](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L212-L227) —— 文本向量化（检索）；
-  - `mllm_pred()` [pp_chatocrv4_doc.py:229-234](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L229-L234) —— PP-DocBee 多模态（可选）；
-  - `chat()` [pp_chatocrv4_doc.py:236-279](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L236-L279) —— LLM 抽取 KV。
-- **LLM 三段配置**：[pp_chatocrv4_doc.py:417-419](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L417-L419)（`LLM_Retriever` / `MLLM_Chat` / `LLM_Chat`）。
-- ⚠️ `--qianfan_api_key` 经 CLI 明文传参不安全，源码处有 FIXME：[pp_chatocrv4_doc.py:671-672](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L671-L672)；生产走环境变量。
-
-### 5.6 场景 4.4 表格密集文档
-
-- **入口**：`TableRecognitionPipelineV2()` / `paddleocr table_recognition_v2 -i table.png`（类 [table_recognition_v2.py:25](PaddleOCR/paddleocr/_pipelines/table_recognition_v2.py#L25)，CLI [table_recognition_v2.py:272](PaddleOCR/paddleocr/_pipelines/table_recognition_v2.py#L272)）。
-- **调用链**：`predict()` [table_recognition_v2.py:119](PaddleOCR/paddleocr/_pipelines/table_recognition_v2.py#L119) → `predict_iter()` [table_recognition_v2.py:72](PaddleOCR/paddleocr/_pipelines/table_recognition_v2.py#L72) → PaddleX 表格产线；配置组装 [table_recognition_v2.py:172-266](PaddleOCR/paddleocr/_pipelines/table_recognition_v2.py#L172-L266)。
-- **子模块（单模型类）**：
-
-| 模块 | 类 | 默认 model_name |
+| 通道 | 参数 | 作用 |
 |---|---|---|
-| 表格分类 | [table_classification.py:21](PaddleOCR/paddleocr/_models/table_classification.py#L21) | PP-LCNet_x1_0_table_cls |
-| 结构识别 | [table_structure_recognition.py:23](PaddleOCR/paddleocr/_models/table_structure_recognition.py#L23) | SLANet |
-| 单元格检测 | [table_cells_detection.py:21](PaddleOCR/paddleocr/_models/table_cells_detection.py#L21) | RT-DETR-L_wired_table_cell_det |
+| 换**官方**模型 | `*_model_name`（如 [ocr.py:73-79](PaddleOCR/paddleocr/_pipelines/ocr.py#L73-L79) 的 `text_detection_model_name`/`text_recognition_model_name`） | 指定模型名，PaddleX 自动下载权重 |
+| 换**自训**权重 | `*_model_dir`（相邻的 `text_detection_model_dir` 等） | 指向本地/自训导出目录，不再自动下载 |
 
-### 5.7 场景 4.5 古籍 / 生僻字 / 印章 / 手写
+**训练 → 导出 → 回挂**（微调自己数据走这条；完整教程见 [text_detection.md:589「四、二次开发」](PaddleOCR/docs/version3.x/module_usage/text_detection.md#L589)）：
 
-- **主路线**：`PaddleOCRVL()`，复用 5.2 调用链（VLM 对难例最鲁棒）。
-- **单独印章**：`SealRecognition()` / `paddleocr seal_recognition -i seal.png`（类 [seal_recognition.py:25](PaddleOCR/paddleocr/_pipelines/seal_recognition.py#L25)，CLI [seal_recognition.py:248](PaddleOCR/paddleocr/_pipelines/seal_recognition.py#L248)）；`predict()` [seal_recognition.py:126](PaddleOCR/paddleocr/_pipelines/seal_recognition.py#L126) → `predict_iter()` [seal_recognition.py:87](PaddleOCR/paddleocr/_pipelines/seal_recognition.py#L87)；印章文字检测模型 [seal_text_detection.py:24](PaddleOCR/paddleocr/_models/seal_text_detection.py#L24)（PP-OCRv4_mobile_seal_det）。
+```bash
+python tools/train.py -c configs/det/PP-OCRv5/PP-OCRv5_server_det.yml \
+  -o Global.pretrained_model=官方权重 Train.dataset.data_dir=./data Train.dataset.label_file_list=./data/train.txt
+python tools/export_model.py -c configs/det/PP-OCRv5/PP-OCRv5_server_det.yml \
+  -o Global.pretrained_model=./output/best Global.save_inference_dir=./exported
+# 再把 ./exported 作为 text_detection_model_dir 传给产线
+```
 
-### 5.8 场景 4.6 扫描件 / 拍照歪斜（预处理）
+（train 入口 [tools/train.py:46](PaddleOCR/tools/train.py#L46)、export 入口 [tools/export_model.py:28](PaddleOCR/tools/export_model.py#L28)、`-o` 点分路径覆盖 [program.py:88](PaddleOCR/tools/program.py#L88)）
 
-- **入口**：`DocPreprocessor()` / `paddleocr doc_preprocessor -i scan.png`（类 [doc_preprocessor.py:25](PaddleOCR/paddleocr/_pipelines/doc_preprocessor.py#L25)，CLI [doc_preprocessor.py:108](PaddleOCR/paddleocr/_pipelines/doc_preprocessor.py#L108)）。
-- **调用链**：`predict()` [doc_preprocessor.py:64](PaddleOCR/paddleocr/_pipelines/doc_preprocessor.py#L64) → `predict_iter()` [doc_preprocessor.py:51](PaddleOCR/paddleocr/_pipelines/doc_preprocessor.py#L51) → PaddleX 预处理产线；配置组装 [doc_preprocessor.py:83-102](PaddleOCR/paddleocr/_pipelines/doc_preprocessor.py#L83-L102)。
-- **子模块**：方向分类 [doc_img_orientation_classification.py:21](PaddleOCR/paddleocr/_models/doc_img_orientation_classification.py#L21)（PP-LCNet_x1_0_doc_ori）；弯曲矫正 [text_image_unwarping.py:23](PaddleOCR/paddleocr/_models/text_image_unwarping.py#L23)（UVDoc）。
+**结果对象通用说明**：`predict()` 返回 PaddleX 结果对象列表；统一有 `res.print()`、`res.save_to_json()/save_to_img()/save_to_markdown()` 与 `res.json`（dict）、`res.img`、`res.markdown` 属性。字段含义逐产线见下。
 
-### 5.9 场景 4.7 多语言 / 文档翻译
+### 5.1 通用 OCR（PaddleOCR）
 
-- **多语言 OCR**：`PaddleOCR()` / `paddleocr ocr -i doc.png --lang=xx`（类 [ocr.py:66](PaddleOCR/paddleocr/_pipelines/ocr.py#L66)，CLI [ocr.py:428](PaddleOCR/paddleocr/_pipelines/ocr.py#L428)）。
-- **语言 → 模型路由**：`_get_ocr_model_names` 在 [ocr.py:318-422](PaddleOCR/paddleocr/_pipelines/ocr.py#L318-L422)；`lang`/`ocr_version` 均空时默认 **PP-OCRv6_medium_det/rec**（[ocr.py:330-331](PaddleOCR/paddleocr/_pipelines/ocr.py#L330-L331)），v6 分支 [ocr.py:355-358](PaddleOCR/paddleocr/_pipelines/ocr.py#L355-L358)；支持 v3/v4/v5/v6（[ocr.py:58](PaddleOCR/paddleocr/_pipelines/ocr.py#L58)）。
-- **文档翻译**：`PPDocTranslation()` / `paddleocr pp_doctranslation -i doc.pdf`（类 [pp_doctranslation.py:24](PaddleOCR/paddleocr/_pipelines/pp_doctranslation.py#L24)，CLI [pp_doctranslation.py:565](PaddleOCR/paddleocr/_pipelines/pp_doctranslation.py#L565)）；`visual_predict()` [pp_doctranslation.py:175](PaddleOCR/paddleocr/_pipelines/pp_doctranslation.py#L175) → `translate()` [pp_doctranslation.py:279](PaddleOCR/paddleocr/_pipelines/pp_doctranslation.py#L279)。
+> 对应场景 4.7 多语言；也是 PP-StructureV3 等产线的 OCR 子模块基础。
+
+**可跑 demo**：
+
+```python
+from paddleocr import PaddleOCR
+ocr = PaddleOCR()                 # 换语言/模型：PaddleOCR(lang="en", text_detection_model_name=..., text_recognition_model_name=...)
+result = ocr.predict("doc.png")   # 支持图片 / PDF
+for res in result:
+    res.print()                   # 打印识别结果
+    res.save_to_json("out")       # 存 JSON
+```
+
+```bash
+paddleocr ocr -i doc.png --save_path ./output --device gpu:0
+```
+
+**docs 导读**：[OCR 教程](PaddleOCR/docs/version3.x/pipeline_usage/OCR.md)（Python 起手 #L1275、CLI #L833、参数表 #L876-L1237）· [算法 PP-OCRv5](PaddleOCR/docs/version3.x/algorithm/PP-OCRv5/PP-OCRv5.md) · [PP-OCRv6](PaddleOCR/docs/version3.x/algorithm/PP-OCRv6/PP-OCRv6.md)。
+
+**结果字段**（详见 [OCR.md:1820-1860](PaddleOCR/docs/version3.x/pipeline_usage/OCR.md#L1820-L1860)）：`rec_texts`（识别文本）、`rec_scores`（置信度）、`dt_polys`/`rec_polys`（四点框）、`rec_boxes`（`[x_min, y_min, x_max, y_max]`）、`doc_preprocessor_res.angle`（方向）。
+
+**二次开发**：
+- 换模型：`text_detection_model_name` / `text_recognition_model_name`（[ocr.py:73-79](PaddleOCR/paddleocr/_pipelines/ocr.py#L73-L79)）；`lang`/`ocr_version` 均空时默认 **PP-OCRv6_medium**（[ocr.py:330-331](PaddleOCR/paddleocr/_pipelines/ocr.py#L330-L331)）。
+- 训练配置：[configs/det/PP-OCRv5/PP-OCRv5_server_det.yml](PaddleOCR/configs/det/PP-OCRv5/PP-OCRv5_server_det.yml)、[configs/rec/PP-OCRv5/PP-OCRv5_server_rec.yml](PaddleOCR/configs/rec/PP-OCRv5/PP-OCRv5_server_rec.yml)；微调教程 [text_detection.md:589](PaddleOCR/docs/version3.x/module_usage/text_detection.md#L589)、[text_recognition.md:925](PaddleOCR/docs/version3.x/module_usage/text_recognition.md#L925)。
+- 读源码（训练层）：检测 [det_db_head.py](PaddleOCR/ppocr/modeling/heads/det_db_head.py)（DBHead）+ [db_fpn.py](PaddleOCR/ppocr/modeling/necks/db_fpn.py)（LKPAN 特征融合）+ [det_db_loss.py](PaddleOCR/ppocr/losses/det_db_loss.py)；识别 [rec_ctc_head.py](PaddleOCR/ppocr/modeling/heads/rec_ctc_head.py)（CTCHead）+ [rec_svtrnet.py](PaddleOCR/ppocr/modeling/backbones/rec_svtrnet.py)（SVTR 骨干）+ [rnn.py](PaddleOCR/ppocr/modeling/necks/rnn.py)（序列编码）。
+
+### 5.2 版面解析 PP-StructureV3
+
+> 对应场景 4.2 坐标/表格/版面还原；4.4 表格也走它的表格子产线。
+
+**可跑 demo**：
+
+```python
+from paddleocr import PPStructureV3
+pipeline = PPStructureV3()          # 换子模块模型：layout_detection_model_name=...、text_recognition_model_name=...
+result = pipeline.predict("sample.pdf")
+for res in result:
+    res.print()
+    res.save_to_markdown("out")     # 存 Markdown
+    res.save_to_json("out")         # 存 JSON（带坐标）
+```
+
+```bash
+paddleocr pp_structurev3 -i sample.pdf --save_path ./output
+```
+
+**docs 导读**：[PP-StructureV3 教程](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md)（Python #L1658、CLI #L1052、多页合并 Markdown #L1720-L1752）· [算法](PaddleOCR/docs/version3.x/algorithm/PP-StructureV3/PP-StructureV3.md)。
+
+**结果字段**（详见 [PP-StructureV3.md:2750-2881](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md#L2750-L2881)）：`res.json["parsing_res_list"][].block_order`（阅读顺序，[#L2785](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md#L2785)）、`res.json["table_res_list"][].pred_html`（表格 HTML，[#L2833](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md#L2833)）、`res.json["overall_ocr_res"].rec_texts`（全文本）、`res.markdown["markdown_texts"]`（Markdown，[#L2881](PaddleOCR/docs/version3.x/pipeline_usage/PP-StructureV3.md#L2881)）。
+
+**二次开发**：
+- 换子模块模型：`pp_structurev3.py` 的 `__init__` 形参（layout/table/formula/seal/ocr 各自的 `*_model_name`，[#L34-87](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L34-L87)）；全部子模块注册与默认值在拼装字典 [#L307-528](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L307-L528)。
+- ⚠️ OCR 子模块只到 **v5**（[#L28](PaddleOCR/paddleocr/_pipelines/pp_structurev3.py#L28) 无 v6），v6 只在 [ocr.py](PaddleOCR/paddleocr/_pipelines/ocr.py#L58)。
+- 各子模块训练：见 [module_usage/](PaddleOCR/docs/version3.x/module_usage/module_overview.md) 里 layout_detection、table_structure_recognition、seal_text_detection、formula_recognition 等的「四、二次开发」。
+
+### 5.3 端到端文档解析 PaddleOCR-VL
+
+> 对应场景 4.1 通用 PDF→Markdown；4.5 古籍/印章/手写（VLM 对难例最稳）。
+
+**可跑 demo**：
+
+```python
+from paddleocr import PaddleOCRVL
+pipeline = PaddleOCRVL()           # 换版本 pipeline_version="v1.6"，生成参数 temperature/top_p/max_new_tokens
+result = pipeline.predict("sample.pdf", temperature=0.0)
+md = pipeline.concatenate_markdown_pages([r.markdown for r in result])   # 多页合并
+```
+
+```bash
+paddleocr doc_parser -i sample.pdf --save_path ./output
+```
+
+**docs 导读**：[PaddleOCR-VL 教程](PaddleOCR/docs/version3.x/pipeline_usage/PaddleOCR-VL.md)（Python #L622、CLI #L204、`restructure_pages` 跨页表格合并 #L673-L698）· [算法 VL-1.6](PaddleOCR/docs/version3.x/algorithm/PaddleOCR-VL/PaddleOCR-VL-1.6.md)。
+
+**结果字段**（详见 [PaddleOCR-VL.md:1374-1478](PaddleOCR/docs/version3.x/pipeline_usage/PaddleOCR-VL.md#L1374-L1478)）：`res.json["parsing_res_list"][].block_order`（[#L1406](PaddleOCR/docs/version3.x/pipeline_usage/PaddleOCR-VL.md#L1406)）、`res.markdown`（与 `save_to_markdown()` 一致，[#L1467](PaddleOCR/docs/version3.x/pipeline_usage/PaddleOCR-VL.md#L1467)）。**无细粒度 bbox**。
+
+**二次开发**：
+- 生成参数 [paddleocr_vl.py:119-123](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L119-L123)；推理后端六选一 [#L27-34](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L27-L34)；`restructure_pages` 后处理 [#L219-229](PaddleOCR/paddleocr/_pipelines/paddleocr_vl.py#L219-L229)。
+- 模型类 [DocVLM](PaddleOCR/paddleocr/_models/doc_vlm.py#L22)（默认 PP-DocBee2-3B）；高并发部署 [deploy/paddleocr_vl_docker](PaddleOCR/deploy/paddleocr_vl_docker/)。
+
+### 5.4 信息抽取 KIE（PP-ChatOCRv4-doc）
+
+> 对应场景 4.3 证件/票据/表单键值抽取。⚠️ 不是单次 `predict`，是**四步调用**，且强依赖外部 LLM。
+
+**可跑 demo**（四步骨架，完整 LLM 配置见教程）：
+
+```python
+from paddleocr import PPChatOCRv4Doc
+pipeline = PPChatOCRv4Doc()
+visual = pipeline.visual_predict("cert.png", use_common_ocr=True, use_seal_recognition=True)
+visual_info = [r["visual_info"] for r in visual]
+# build_vector() → mllm_pred() → chat()   需要 LLM/向量配置，见教程
+```
+
+```bash
+paddleocr pp_chatocrv4_doc -i cert.png -k 驾驶室准乘人数 --qianfan_api_key <key>
+```
+
+**docs 导读**：[PP-ChatOCRv4 教程](PaddleOCR/docs/version3.x/pipeline_usage/PP-ChatOCRv4.md)（Python 四步 #L1345-L1404、CLI #L874）· [算法](PaddleOCR/docs/version3.x/algorithm/PP-ChatOCRv4/PP-ChatOCRv4.md)。
+
+**结果字段**（详见 [PP-ChatOCRv4.md:2280-2360](PaddleOCR/docs/version3.x/pipeline_usage/PP-ChatOCRv4.md#L2280-L2360)）：`visual_predict` 返回 `res["visual_info"]`、`res["layout_parsing_result"]`；`mllm_pred` 返回 `res["mllm_res"]`；最终 `chat()` 得到 `chat_res`。
+
+**二次开发**：
+- 四步方法都在 [pp_chatocrv4_doc.py:104-279](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L104-L279)；LLM 三段配置（`LLM_Retriever` / `MLLM_Chat` / `LLM_Chat`）在 [#L417-419](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L417-L419)。
+- ⚠️ `--qianfan_api_key` 明文传参不安全（源码 FIXME [#L671-672](PaddleOCR/paddleocr/_pipelines/pp_chatocrv4_doc.py#L671-L672)），生产走环境变量。
+- KIE 训练（视觉图模型 SDMGR / token 级 LayoutLM）：[configs/kie/](PaddleOCR/configs/kie/)、[kie_sdmgr_head.py](PaddleOCR/ppocr/modeling/heads/kie_sdmgr_head.py)、[vqa_layoutlm.py](PaddleOCR/ppocr/modeling/backbones/vqa_layoutlm.py)。
+
+### 5.5 表格 TableRecognitionPipelineV2
+
+> 对应场景 4.4 表格密集；PP-StructureV3 内部也复用这条子产线。
+
+**可跑 demo**：
+
+```python
+from paddleocr import TableRecognitionPipelineV2
+pipeline = TableRecognitionPipelineV2()
+result = pipeline.predict("table.png")
+for res in result:
+    res.save_to_xlsx("out")   # 表格（结构 + 单元格内容）
+    res.save_to_html("out")   # HTML
+    res.save_to_json("out")
+```
+
+```bash
+paddleocr table_recognition_v2 -i table.png --save_path ./output
+```
+
+**docs 导读**：[表格识别教程](PaddleOCR/docs/version3.x/pipeline_usage/table_recognition_v2.md)（Python #L1304、CLI #L862、`save_to_xlsx/html/json` #L1314-L1316）· [表格结构模块](PaddleOCR/docs/version3.x/module_usage/table_structure_recognition.md)。
+
+**结果字段**（详见 [table_recognition_v2.md:1910-2009](PaddleOCR/docs/version3.x/pipeline_usage/table_recognition_v2.md#L1910-L2009)）：`pred_html`（表格 HTML）、单元格检测与表内 OCR 结果；`res.json` 见 #L2009。
+
+**二次开发**：
+- 子模型（分类/结构/单元格）：[table_classification.py:21](PaddleOCR/paddleocr/_models/table_classification.py#L21)、[table_structure_recognition.py:23](PaddleOCR/paddleocr/_models/table_structure_recognition.py#L23)、[table_cells_detection.py:21](PaddleOCR/paddleocr/_models/table_cells_detection.py#L21)。
+- 训练配置：[configs/table/SLANet_plus.yml](PaddleOCR/configs/table/SLANet_plus.yml)、[SLANeXt_wired.yml](PaddleOCR/configs/table/SLANeXt_wired.yml)、[SLANeXt_wireless.yml](PaddleOCR/configs/table/SLANeXt_wireless.yml)；源码 [table_att_head.py](PaddleOCR/ppocr/modeling/heads/table_att_head.py)（SLANet 注意力头）、[table_metric.py](PaddleOCR/ppocr/metrics/table_metric.py)（TEDS）。
+
+### 5.6 印章 SealRecognition
+
+> 对应场景 4.5 单独印章识别；PP-StructureV3 也含此子产线。
+
+**可跑 demo**：
+
+```python
+from paddleocr import SealRecognition
+pipeline = SealRecognition()
+result = pipeline.predict("seal.png")
+for res in result:
+    res.print()
+    res.save_to_json("out")
+```
+
+```bash
+paddleocr seal_recognition -i seal.png --save_path ./output
+```
+
+**docs 导读**：[印章识别教程](PaddleOCR/docs/version3.x/pipeline_usage/seal_recognition.md)（Python #L1089、CLI #L717、字段 #L1614-L1729）· [印章模块](PaddleOCR/docs/version3.x/module_usage/seal_text_detection.md)。
+
+**二次开发**：印章**没有独立建模**，复用 DB 检测栈（PPHGNet_small det + LKPAN + PFHeadLocal），见 [configs/det/PP-OCRv4/PP-OCRv4_server_seal_det.yml](PaddleOCR/configs/det/PP-OCRv4/PP-OCRv4_server_seal_det.yml)；模型入口 [seal_text_detection.py:24](PaddleOCR/paddleocr/_models/seal_text_detection.py#L24)。
+
+### 5.7 公式 FormulaRecognitionPipeline
+
+> 对应场景 4.2 的公式子模块；输出 LaTeX。
+
+**可跑 demo**：
+
+```python
+from paddleocr import FormulaRecognitionPipeline
+pipeline = FormulaRecognitionPipeline()
+result = pipeline.predict("formula.png")
+for res in result:
+    res.save_to_json("out")   # 含 rec_formula（LaTeX）
+```
+
+```bash
+paddleocr formula_recognition_pipeline -i formula.png --save_path ./output
+```
+
+**docs 导读**：[公式识别教程](PaddleOCR/docs/version3.x/pipeline_usage/formula_recognition.md)（Python #L729、CLI #L428、`rec_formula` #L1188）。
+
+**二次开发**：公式有**三套实现**——LaTeX-OCR（[rec_latexocr_head.py](PaddleOCR/ppocr/modeling/heads/rec_latexocr_head.py)）、PP-FormulaNet（[rec_ppformulanet_head.py](PaddleOCR/ppocr/modeling/heads/rec_ppformulanet_head.py)，mBART）、UniMERNet（[rec_unimernet_head.py](PaddleOCR/ppocr/modeling/heads/rec_unimernet_head.py)）；配置在 [configs/rec/PP-FormuaNet/](PaddleOCR/configs/rec/PP-FormuaNet/)（注意目录拼写如此）、[LaTeX_OCR_rec.yaml](PaddleOCR/configs/rec/LaTeX_OCR_rec.yaml)、[UniMERNet.yaml](PaddleOCR/configs/rec/UniMERNet.yaml)。
+
+### 5.8 预处理 DocPreprocessor
+
+> 对应场景 4.6 扫描件/拍照歪斜；也可作为其它产线的 `use_doc_orientation_classify` / `use_doc_unwarping` 开关。
+
+**可跑 demo**：
+
+```python
+from paddleocr import DocPreprocessor
+pipeline = DocPreprocessor()
+result = pipeline.predict("scan.png")
+for res in result:
+    res.save_to_json("out")   # 含矫正后的方向/角度
+```
+
+```bash
+paddleocr doc_preprocessor -i scan.png --save_path ./output
+```
+
+**docs 导读**：[文档预处理教程](PaddleOCR/docs/version3.x/pipeline_usage/doc_preprocessor.md)（Python #L348、CLI #L146、结果示例 #L335）。
+
+**二次开发**：方向分类 [doc_img_orientation_classification.py:21](PaddleOCR/paddleocr/_models/doc_img_orientation_classification.py#L21)（PP-LCNet_x1_0_doc_ori）、弯曲矫正 [text_image_unwarping.py:23](PaddleOCR/paddleocr/_models/text_image_unwarping.py#L23)（UVDoc）；在其它产线里用 `use_doc_orientation_classify` / `use_doc_unwarping` 开关开启。
+
+### 5.9 文档翻译 PPDocTranslation
+
+> 对应场景 4.7 版式保持的文档翻译；强依赖 LLM。
+
+**可跑 demo**：
+
+```python
+from paddleocr import PPDocTranslation
+pipeline = PPDocTranslation()
+visual = pipeline.visual_predict("doc.pdf")   # 版面解析
+translated = pipeline.translate(...)          # 翻译（需 LLM 配置，见教程）
+```
+
+```bash
+paddleocr pp_doctranslation -i doc.pdf
+```
+
+**docs 导读**：[文档翻译教程](PaddleOCR/docs/version3.x/pipeline_usage/PP-DocTranslation.md)（Python #L1367、CLI #L693、translate 返回 #L2632）。
+
+**二次开发**：`visual_predict` [pp_doctranslation.py:175](PaddleOCR/paddleocr/_pipelines/pp_doctranslation.py#L175)、`translate` [#L279](PaddleOCR/paddleocr/_pipelines/pp_doctranslation.py#L279)。
+
+### 5.10 多模态单模型（DocVLM / ChartParsing / DocUnderstanding）
+
+> 不经过产线的单模型入口，适合自己编排多模态流程。
+
+- **DocVLM**（文档 VLM，默认 PP-DocBee2-3B）：[doc_vlm.py:22](PaddleOCR/paddleocr/_models/doc_vlm.py#L22)，教程 [doc_vlm.md](PaddleOCR/docs/version3.x/module_usage/doc_vlm.md)。
+- **ChartParsing**（图表→表格，PP-Chart2Table）：[chart_parsing.py:22](PaddleOCR/paddleocr/_models/chart_parsing.py#L22)，教程 [chart_parsing.md](PaddleOCR/docs/version3.x/module_usage/chart_parsing.md)。
+- **DocUnderstanding**（`{image, query}` 文档问答）：[doc_understanding.py:26](PaddleOCR/paddleocr/_pipelines/doc_understanding.py#L26)，教程 [doc_understanding.md](PaddleOCR/docs/version3.x/pipeline_usage/doc_understanding.md)。
+
+单模型通用入口：`from paddleocr import XxxModel; m = XxxModel(); m.predict(...)`，基类 [models/base.py:30-46](PaddleOCR/paddleocr/_models/base.py#L30-L46)。
 
 ---
 
@@ -998,7 +1168,7 @@ python tools/train.py -c configs/rec/PP-OCRv5/PP-OCRv5_server_rec.yml \
 
 ## 十一、附：源码速查索引
 
-> 全部为可点击链接（相对本仓库根目录）。按场景组织的实现细节 ↔ 源码调用链见 **第五章**。
+> 全部为可点击链接（相对本仓库根目录）。按场景组织的开发地图（demo/文档/二次开发）见 **第五章**。
 
 **高层 API（推理侧）**
 - 统一导出：[paddleocr/__init__.py:17-43](PaddleOCR/paddleocr/__init__.py#L17-L43)
